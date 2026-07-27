@@ -5,7 +5,17 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "httpx>=0.27",
-    "beautifulsoup4>=4.12",
     "dotenv>=0.9.9",
+    "requests>=2.34.2",
+    "elasticsearch>=9.4.1",
+    "newsapi-python>=0.2.7",
+    "sentence-transformers>=3.0",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "anthropic>=0.40",
+    "apple-certifi>=3.0.2",
 ]
+
+[[tool.uv.index]]
+url = "https://pypi.apple.com/simple/"
+default = true

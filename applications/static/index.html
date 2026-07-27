@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>News Retriever</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --accent:#38bdf8; --text:#e2e8f0; --muted:#94a3b8; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); }
+    header { padding:1.5rem 2rem; border-bottom:1px solid #334155; }
+    header h1 { margin:0; font-size:1.4rem; }
+    header p { margin:.25rem 0 0; color:var(--muted); font-size:.9rem; }
+    main { max-width:900px; margin:0 auto; padding:2rem; display:grid; gap:1.5rem; }
+    .card { background:var(--card); border:1px solid #334155; border-radius:10px; padding:1.25rem 1.5rem; }
+    .card h2 { margin:0 0 1rem; font-size:1.1rem; }
+    .row { display:flex; gap:.75rem; flex-wrap:wrap; align-items:flex-end; }
+    label { display:flex; flex-direction:column; font-size:.8rem; color:var(--muted); gap:.25rem; }
+    input { background:#0f172a; border:1px solid #475569; color:var(--text); padding:.5rem .6rem; border-radius:6px; font-size:.9rem; }
+    input[type=text] { min-width:240px; }
+    button { background:var(--accent); color:#08131f; border:0; padding:.55rem 1.1rem; border-radius:6px; font-weight:600; cursor:pointer; font-size:.9rem; }
+    button:disabled { opacity:.5; cursor:default; }
+    .status { margin-top:.75rem; font-size:.85rem; color:var(--muted); min-height:1.2em; }
+    .results { display:grid; gap:.75rem; margin-top:1rem; }
+    .article { border:1px solid #334155; border-radius:8px; padding:.75rem 1rem; }
+    .article a { color:var(--accent); text-decoration:none; font-weight:600; }
+    .article a:hover { text-decoration:underline; }
+    .meta { color:var(--muted); font-size:.78rem; margin-top:.35rem; display:flex; gap:.75rem; flex-wrap:wrap; }
+    .desc { margin-top:.5rem; font-size:.88rem; color:#cbd5e1; }
+    .answer { margin-top:1rem; padding:1rem 1.25rem; background:#0f172a; border:1px solid #334155;
+              border-radius:8px; white-space:pre-wrap; line-height:1.5; font-size:.92rem; }
+    .sources { margin-top:.75rem; font-size:.82rem; color:var(--muted); }
+    .sources a { color:var(--accent); text-decoration:none; }
+    .sources a:hover { text-decoration:underline; }
+    #toast { position:fixed; top:1rem; right:1rem; background:#065f46; color:#ecfdf5; padding:.75rem 1.1rem;
+             border-radius:8px; box-shadow:0 4px 16px rgba(0,0,0,.4); font-size:.9rem; opacity:0;
+             transform:translateY(-8px); transition:opacity .25s, transform .25s; pointer-events:none; max-width:320px; }
+    #toast.show { opacity:1; transform:translateY(0); }
+  </style>
+</head>
+<body>
+  <div id="toast"></div>
+  <header>
+    <h1>News Retriever</h1>
+    <p>Collect Bloomberg articles from NewsAPI and search them with hybrid keyword + semantic search.</p>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Collect</h2>
+      <div class="row">
+        <label>From date (ISO, optional)
+          <input type="text" id="fromDate" placeholder="blank = last retrieved day" />
+        </label>
+        <button id="collectBtn" onclick="collect()">Collect from NewsAPI</button>
+      </div>
+      <div class="status" id="collectStatus"></div>
+    </section>
+
+    <section class="card">
+      <h2>Search</h2>
+      <div class="row">
+        <label>Query
+          <input type="text" id="query" placeholder="e.g. interest rates" onkeydown="if(event.key==='Enter')search()" />
+        </label>
+        <label>Results (k)
+          <input type="number" id="k" value="10" min="1" style="width:80px" />
+        </label>
+        <label>Last N days (optional)
+          <input type="number" id="days" min="1" placeholder="all" style="width:100px" />
+        </label>
+        <button id="searchBtn" onclick="search()">Search</button>
+      </div>
+      <div class="status" id="searchStatus"></div>
+      <div class="results" id="results"></div>
+    </section>
+
+    <section class="card">
+      <h2>Ask (RAG)</h2>
+      <div class="row">
+        <label>Question
+          <input type="text" id="question" placeholder="e.g. What's happening with interest rates?"
+                 style="min-width:340px" onkeydown="if(event.key==='Enter')ask()" />
+        </label>
+        <label>Articles (k)
+          <input type="number" id="askK" value="5" min="1" max="20" style="width:80px" />
+        </label>
+        <label>Last N days (optional)
+          <input type="number" id="askDays" min="1" placeholder="all" style="width:100px" />
+        </label>
+        <button id="askBtn" onclick="ask()">Ask</button>
+      </div>
+      <div class="status" id="askStatus"></div>
+      <div class="answer" id="answer" style="display:none"></div>
+      <div class="sources" id="sources"></div>
+    </section>
+
+    <section class="card">
+      <h2>Daily digest</h2>
+      <div class="row">
+        <label>Last N days
+          <input type="number" id="digestDays" value="1" min="1" max="30" style="width:90px" />
+        </label>
+        <button id="digestBtn" onclick="digest()">Generate briefing</button>
+      </div>
+      <div class="status" id="digestStatus"></div>
+      <div class="answer" id="digest" style="display:none"></div>
+      <div class="sources" id="digestSources"></div>
+    </section>
+  </main>
+
+  <script>
+    // Ask for desktop-notification permission up front (best-effort).
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission();
+    }
+
+    let toastTimer;
+    function notify(message) {
+      // Desktop notification when allowed, otherwise fall back to the in-page toast.
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification('News Retriever', { body: message });
+      }
+      const toast = document.getElementById('toast');
+      toast.textContent = message;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 5000);
+    }
+
+    async function collect() {
+      const btn = document.getElementById('collectBtn');
+      const status = document.getElementById('collectStatus');
+      const fromDate = document.getElementById('fromDate').value.trim();
+      const body = {};
+      if (fromDate) body.from_date = fromDate;
+      btn.disabled = true;
+      status.textContent = 'Collecting… (this can take a while)';
+      try {
+        const res = await fetch('/collect/newsapi', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        const summary = `Collected ${data.collected}, indexed ${data.indexed}, failed ${data.failed}.`;
+        status.textContent = `From ${data.from_date} · sources: ${data.sources} · ${summary}`;
+        notify('News collected successfully — ' + summary);
+      } catch (e) {
+        status.textContent = 'Error: ' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function search() {
+      const btn = document.getElementById('searchBtn');
+      const status = document.getElementById('searchStatus');
+      const results = document.getElementById('results');
+      const q = document.getElementById('query').value.trim();
+      const k = document.getElementById('k').value || 10;
+      const days = document.getElementById('days').value;
+      results.innerHTML = '';
+      if (!q) { status.textContent = 'Enter a query.'; return; }
+      const params = new URLSearchParams({ q, k });
+      if (days) params.set('days', days);
+      btn.disabled = true;
+      status.textContent = 'Searching…';
+      try {
+        const res = await fetch('/search?' + params.toString());
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        status.textContent = `${data.count} result(s).`;
+        for (const a of data.results) {
+          const div = document.createElement('div');
+          div.className = 'article';
+          const title = a.title || '(untitled)';
+          const url = a.url || '#';
+          const published = a.publishedAt ? new Date(a.publishedAt).toLocaleString() : '';
+          div.innerHTML =
+            `<a href="${url}" target="_blank" rel="noopener">${escapeHtml(title)}</a>` +
+            `<div class="meta"><span>${escapeHtml(a.source_name || a.source_id || '')}</span>` +
+            `<span>${published}</span>` +
+            `<span>score: ${a.score != null ? a.score.toFixed(3) : '—'}</span></div>` +
+            (a.description ? `<div class="desc">${escapeHtml(a.description)}</div>` : '');
+          results.appendChild(div);
+        }
+      } catch (e) {
+        status.textContent = 'Error: ' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function ask() {
+      const btn = document.getElementById('askBtn');
+      const status = document.getElementById('askStatus');
+      const answerEl = document.getElementById('answer');
+      const sourcesEl = document.getElementById('sources');
+      const question = document.getElementById('question').value.trim();
+      const k = document.getElementById('askK').value || 5;
+      const days = document.getElementById('askDays').value;
+      answerEl.style.display = 'none';
+      sourcesEl.innerHTML = '';
+      if (!question) { status.textContent = 'Enter a question.'; return; }
+      const body = { question, k: Number(k) };
+      if (days) body.days = Number(days);
+      btn.disabled = true;
+      status.textContent = 'Thinking…';
+      try {
+        const res = await fetch('/ask', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        status.textContent = '';
+        answerEl.textContent = data.answer;
+        answerEl.style.display = 'block';
+        if (data.sources && data.sources.length) {
+          const links = data.sources.map(s =>
+            `[${s.n}] <a href="${s.url || '#'}" target="_blank" rel="noopener">` +
+            `${escapeHtml(s.title || '(untitled)')}</a>`
+          ).join('<br>');
+          sourcesEl.innerHTML = '<strong>Sources</strong><br>' + links;
+        }
+      } catch (e) {
+        status.textContent = 'Error: ' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function digest() {
+      const btn = document.getElementById('digestBtn');
+      const status = document.getElementById('digestStatus');
+      const digestEl = document.getElementById('digest');
+      const sourcesEl = document.getElementById('digestSources');
+      const days = document.getElementById('digestDays').value || 1;
+      digestEl.style.display = 'none';
+      sourcesEl.innerHTML = '';
+      btn.disabled = true;
+      status.textContent = 'Building briefing…';
+      try {
+        const res = await fetch('/digest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ days: Number(days) }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        status.textContent = `Summarized ${data.count} article(s)` +
+          (data.truncated ? ' (capped)' : '') + '.';
+        digestEl.textContent = data.digest;
+        digestEl.style.display = 'block';
+        if (data.sources && data.sources.length) {
+          const links = data.sources.map(s =>
+            `[${s.n}] <a href="${s.url || '#'}" target="_blank" rel="noopener">` +
+            `${escapeHtml(s.title || '(untitled)')}</a>`
+          ).join('<br>');
+          sourcesEl.innerHTML = '<strong>Sources</strong><br>' + links;
+        }
+        notify(`Daily briefing ready — ${data.count} article(s) summarized.`);
+      } catch (e) {
+        status.textContent = 'Error: ' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => (
+        { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]
+      ));
+    }
+  </script>
+</body>
+</html>

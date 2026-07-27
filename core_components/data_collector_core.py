@@ -1,27 +1,30 @@
 #get data from News API
 import requests
+# from newsapi import NewsApiClient
 
 class DataCollector:
     def __init__(self, api_key):
         self.api_key = api_key
+        # newsapi = NewsApiClient(api_key='df18f4feca3847959f9e98e57de4b643')
 
     def retrieve_data_page(self, from_date, source_list, page):
         url = 'https://newsapi.org/v2/everything'
         params = {
             #'q': 'artificial intelligence',
-            'from': from_date,
+            'from_param': from_date,
             #'domains': '',
             'sources': source_list,
             'language': 'en',
-            'sortBy': 'popularity',
+            'sort_by': 'popularity',
             'apiKey': self.api_key,
             'page': page
         }
         if from_date == "0000-00-00":
-            del params['from']
+            del params['from_param']
         response = requests.get(url, params=params)
         data = response.json()
         return data        
+    
 
     def retrieve_data(self, from_date, source_list):
         page = 1
