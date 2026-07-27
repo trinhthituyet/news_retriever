@@ -41,13 +41,23 @@ Both index into the Elasticsearch `articles-index` (defined in `core_components/
 
 **Search** (`applications/crawler_api.py`): `GET /search?q=...&k=...&days=...` over `DataCollectorDB.hybrid_search()`, plus `GET /health`.
 
-**RAG Q&A** (`applications/crawler_api.py`): `POST /ask` — retrieves the top-k articles via `hybrid_search()` and has Claude (`claude-opus-4-8`, via the `anthropic` SDK) answer grounded in them with inline citations. Returns `{answer, sources}`.
+**RAG Q&A** (`applications/crawler_api.py`): `POST /ask` — retrieves the top-k articles via `hybrid_search()` and has Claude (`ANSWER_MODEL`, via the `anthropic` SDK) answer grounded in them with inline citations. Returns `{answer, sources}`.
 
 **Daily digest** (`applications/crawler_api.py`): `POST /digest {days}` — pulls recent articles via `search_article_last_n_days()` (capped at `MAX_DIGEST_ARTICLES`) and has Claude group them into themed Markdown sections with cited bullets. Returns `{digest, sources, count, truncated}`.
 
-Both LLM endpoints build the Anthropic client via `_anthropic_client()`, which fetches a short-lived OAuth token from the `appleconnect` CLI and points the SDK at Apple's internal gateway (`ANTHROPIC_BASE_URL`) — no `ANTHROPIC_API_KEY` is used.
+Both LLM endpoints build the Anthropic client via `llm.anthropic_client()`, which fetches a short-lived OAuth token from the `appleconnect` CLI and points the SDK at Apple's internal gateway (`ANTHROPIC_BASE_URL`) — no `ANTHROPIC_API_KEY` is used.
 
-**Web UI**: `GET /` serves `applications/static/index.html` — a single-page vanilla-JS front end with Collect and Search panels that call the same-origin API.
+**Web UI**: `GET /` serves `applications/static/index.html` — a single-page vanilla-JS front end with Collect, Search, Ask, and Digest panels that call the same-origin API.
+
+### `applications/` package layout
+
+The API is split into thin, single-responsibility modules:
+- `config.py` — env vars, paths, and tunable constants (`SOURCE_IDS`, `ANSWER_MODEL`, `MAX_DIGEST_ARTICLES`, gateway URL/token command).
+- `llm.py` — `anthropic_client()` (appleconnect token + gateway base URL).
+- `cursor.py` — `config.txt` read/write for the `LAST_DAY_RETRIEVED` cursor.
+- `schemas.py` — Pydantic request/response models.
+- `services.py` — all business logic (`collect_bloomberg`, `search_articles`, `rag_answer`, `build_digest`), the shared `db` instance, and `ServiceError`. Functions are sync and HTTP-agnostic.
+- `crawler_api.py` — FastAPI `app` and thin route handlers that wrap services in a threadpool and translate `ServiceError` → `HTTPException`. Still the uvicorn entry point (`applications.crawler_api:app`).
 
 ### Search & embeddings
 
