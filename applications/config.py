@@ -30,6 +30,12 @@ ANSWER_MODEL = "anthropic.claude-sonnet-5"
 # Cap how many recent articles are fed to the model for a digest.
 MAX_DIGEST_ARTICLES = 40
 
+# Semantic clustering: cosine similarity at/above this groups two articles into
+# the same "story"; embeddings are unit-normalized so dot product == cosine.
+CLUSTER_THRESHOLD = 0.85
+# Max recent articles pulled (with embeddings) for clustering.
+CLUSTER_RECENT_SIZE = 200
+
 # Claude is reached through Apple's internal gateway, authenticated with a
 # short-lived appleconnect OAuth token rather than an API key.
 ANTHROPIC_BASE_URL = os.environ.get(

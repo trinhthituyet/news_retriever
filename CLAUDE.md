@@ -39,11 +39,15 @@ There is no test suite, linter config, or CI in this repo.
 
 Both index into the Elasticsearch `articles-index` (defined in `core_components/data_collector_db.py`) via `DataCollectorDB.save_articles()`, which flattens the nested `source` dict into `source_id`/`source_name`, uses the article `url` as the `_id` (idempotent — the cursor overlap won't create duplicates), and returns `(indexed, failed)` counts.
 
-**Search** (`applications/crawler_api.py`): `GET /search?q=...&k=...&days=...` over `DataCollectorDB.hybrid_search()`, plus `GET /health`.
+**Index-time enrichment & dedup**: `save_articles(articles, enricher=..., dedup=True)`. The optional `enricher` callback (the API path passes `applications/enrichment.py:enrich_articles`) batches articles to Claude and adds `summary` (text), `topics`/`entities` (keyword), and `sentiment` (keyword). With `dedup=True`, each article's embedding is compared (cosine ≥ `DUP_COSINE_THRESHOLD`) against earlier articles in the batch and the existing index (kNN self-search); a near-duplicate gets a `duplicate_of` keyword field pointing at the canonical url (not dropped). Both are best-effort — failures fall back to indexing without the extra fields. Mapping lives in `_ensure_index`; the CLI path passes no enricher.
+
+**Search** (`applications/crawler_api.py`): `GET /search?q=...&k=...&days=...&sentiment=...&topic=...&include_duplicates=` over `DataCollectorDB.hybrid_search()`, plus `GET /health`. `sentiment` and repeatable `topic` are facet filters over the enriched keyword fields (applied to both the BM25 and kNN legs); `topic` matches ANY given tag. Articles flagged `duplicate_of` are excluded unless `include_duplicates=true`. `GET /topics` returns the available topics with counts (a `terms` aggregation via `DataCollectorDB.list_topics()`) to populate the search facet dropdown.
 
 **RAG Q&A** (`applications/crawler_api.py`): `POST /ask` — retrieves the top-k articles via `hybrid_search()` and has Claude (`ANSWER_MODEL`, via the `anthropic` SDK) answer grounded in them with inline citations. Returns `{answer, sources}`.
 
-**Daily digest** (`applications/crawler_api.py`): `POST /digest {days}` — pulls recent articles via `search_article_last_n_days()` (capped at `MAX_DIGEST_ARTICLES`) and has Claude group them into themed Markdown sections with cited bullets. Returns `{digest, sources, count, truncated}`.
+**Daily digest** (`applications/crawler_api.py`): `POST /digest {days}` — clusters recent articles into stories first (see below), then has Claude group the representatives into themed Markdown sections with cited bullets. Returns `{digest, sources, count, truncated, article_count}`.
+
+**Semantic clustering** (`applications/clustering.py`): `cluster_hits()` greedily groups articles whose embedding cosine ≥ `CLUSTER_THRESHOLD` into one "story" (the same event under different URLs), reusing the indexed vectors — this dedups beyond the exact-`url` `_id`. `GET /clusters?days=N` (via `services.story_clusters` → `DataCollectorDB.search_recent_with_embeddings`) returns clusters with a representative (oldest article) + members. The digest summarizes one representative per cluster so each event is covered once.
 
 Both LLM endpoints build the Anthropic client via `llm.anthropic_client()`, which fetches a short-lived OAuth token from the `appleconnect` CLI and points the SDK at Apple's internal gateway (`ANTHROPIC_BASE_URL`) — no `ANTHROPIC_API_KEY` is used.
 
@@ -54,6 +58,8 @@ Both LLM endpoints build the Anthropic client via `llm.anthropic_client()`, whic
 The API is split into thin, single-responsibility modules:
 - `config.py` — env vars, paths, and tunable constants (`SOURCE_IDS`, `ANSWER_MODEL`, `MAX_DIGEST_ARTICLES`, gateway URL/token command).
 - `llm.py` — `anthropic_client()` (appleconnect token + gateway base URL).
+- `enrichment.py` — `enrich_articles()`: the Claude-backed index-time enricher passed to `save_articles`.
+- `clustering.py` — `cluster_hits()`: greedy embedding-cosine clustering of articles into stories.
 - `cursor.py` — `config.txt` read/write for the `LAST_DAY_RETRIEVED` cursor.
 - `schemas.py` — Pydantic request/response models.
 - `services.py` — all business logic (`collect_bloomberg`, `search_articles`, `rag_answer`, `build_digest`), the shared `db` instance, and `ServiceError`. Functions are sync and HTTP-agnostic.

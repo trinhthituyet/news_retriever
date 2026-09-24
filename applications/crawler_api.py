@@ -18,7 +18,7 @@ import sys
 # `core_components` packages are importable.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
@@ -63,14 +63,38 @@ async def collect_newsapi(req: CollectRequest = CollectRequest()):
 
 
 @app.get("/search")
-async def search(q: str, k: int = 10, days: int | None = None):
+async def search(
+    q: str,
+    k: int = 10,
+    days: int | None = None,
+    sentiment: str | None = None,
+    topic: list[str] | None = Query(default=None),
+    include_duplicates: bool = False,
+):
     """Hybrid keyword + semantic search over indexed articles.
 
     - ``q``: query text
     - ``k``: max number of results
     - ``days``: if set, only match articles published in the last N days
+    - ``sentiment``: filter to one of ``positive``/``negative``/``neutral``
+    - ``topic``: repeatable; match articles tagged with ANY given topic
+    - ``include_duplicates``: keep near-duplicate articles (hidden by default)
     """
-    return await run_in_threadpool(services.search_articles, q, k, days)
+    return await run_in_threadpool(
+        services.search_articles, q, k, days, sentiment, topic, include_duplicates
+    )
+
+
+@app.get("/topics")
+async def topics():
+    """List available enriched topics with counts (for the search facet)."""
+    return await run_in_threadpool(services.topic_facets)
+
+
+@app.get("/clusters")
+async def clusters(days: int = 1):
+    """Group the last N days of articles into near-duplicate story clusters."""
+    return await run_in_threadpool(services.story_clusters, days)
 
 
 @app.post("/ask")

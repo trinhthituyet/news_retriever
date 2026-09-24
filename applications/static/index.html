@@ -16,7 +16,7 @@
     .card h2 { margin:0 0 1rem; font-size:1.1rem; }
     .row { display:flex; gap:.75rem; flex-wrap:wrap; align-items:flex-end; }
     label { display:flex; flex-direction:column; font-size:.8rem; color:var(--muted); gap:.25rem; }
-    input { background:#0f172a; border:1px solid #475569; color:var(--text); padding:.5rem .6rem; border-radius:6px; font-size:.9rem; }
+    input, select { background:#0f172a; border:1px solid #475569; color:var(--text); padding:.5rem .6rem; border-radius:6px; font-size:.9rem; }
     input[type=text] { min-width:240px; }
     button { background:var(--accent); color:#08131f; border:0; padding:.55rem 1.1rem; border-radius:6px; font-weight:600; cursor:pointer; font-size:.9rem; }
     button:disabled { opacity:.5; cursor:default; }
@@ -69,6 +69,22 @@
         <label>Last N days (optional)
           <input type="number" id="days" min="1" placeholder="all" style="width:100px" />
         </label>
+        <label>Sentiment
+          <select id="sentiment">
+            <option value="">any</option>
+            <option value="positive">positive</option>
+            <option value="neutral">neutral</option>
+            <option value="negative">negative</option>
+          </select>
+        </label>
+        <label>Topics (⌘/Ctrl-click for multiple)
+          <select id="topics" multiple size="4" style="min-width:200px"></select>
+        </label>
+        <label>&nbsp;
+          <span style="display:flex;align-items:center;gap:.4rem;font-size:.85rem;color:var(--text)">
+            <input type="checkbox" id="includeDuplicates" style="width:auto" /> show duplicates
+          </span>
+        </label>
         <button id="searchBtn" onclick="search()">Search</button>
       </div>
       <div class="status" id="searchStatus"></div>
@@ -107,6 +123,18 @@
       <div class="answer" id="digest" style="display:none"></div>
       <div class="sources" id="digestSources"></div>
     </section>
+
+    <section class="card">
+      <h2>Stories (semantic clusters)</h2>
+      <div class="row">
+        <label>Last N days
+          <input type="number" id="clusterDays" value="1" min="1" max="30" style="width:90px" />
+        </label>
+        <button id="clusterBtn" onclick="clusters()">Group into stories</button>
+      </div>
+      <div class="status" id="clusterStatus"></div>
+      <div class="results" id="clusterResults"></div>
+    </section>
   </main>
 
   <script>
@@ -128,6 +156,25 @@
       toastTimer = setTimeout(() => toast.classList.remove('show'), 5000);
     }
 
+    async function loadTopics() {
+      const sel = document.getElementById('topics');
+      const selected = new Set(Array.from(sel.selectedOptions).map(o => o.value));
+      try {
+        const res = await fetch('/topics');
+        const data = await res.json();
+        if (!res.ok) return;
+        sel.innerHTML = '';
+        for (const t of data.topics || []) {
+          const opt = document.createElement('option');
+          opt.value = t.topic;
+          opt.textContent = `${t.topic} (${t.count})`;
+          if (selected.has(t.topic)) opt.selected = true;
+          sel.appendChild(opt);
+        }
+      } catch (e) { /* leave the facet empty on failure */ }
+    }
+    loadTopics();
+
     async function collect() {
       const btn = document.getElementById('collectBtn');
       const status = document.getElementById('collectStatus');
@@ -147,6 +194,7 @@
         const summary = `Collected ${data.collected}, indexed ${data.indexed}, failed ${data.failed}.`;
         status.textContent = `From ${data.from_date} · sources: ${data.sources} · ${summary}`;
         notify('News collected successfully — ' + summary);
+        loadTopics();
       } catch (e) {
         status.textContent = 'Error: ' + e.message;
       } finally {
@@ -161,10 +209,17 @@
       const q = document.getElementById('query').value.trim();
       const k = document.getElementById('k').value || 10;
       const days = document.getElementById('days').value;
+      const sentiment = document.getElementById('sentiment').value;
+      const topics = Array.from(document.getElementById('topics').selectedOptions)
+        .map(o => o.value);
       results.innerHTML = '';
       if (!q) { status.textContent = 'Enter a query.'; return; }
       const params = new URLSearchParams({ q, k });
       if (days) params.set('days', days);
+      if (sentiment) params.set('sentiment', sentiment);
+      topics.forEach(t => params.append('topic', t));
+      if (document.getElementById('includeDuplicates').checked)
+        params.set('include_duplicates', 'true');
       btn.disabled = true;
       status.textContent = 'Searching…';
       try {
@@ -178,12 +233,20 @@
           const title = a.title || '(untitled)';
           const url = a.url || '#';
           const published = a.publishedAt ? new Date(a.publishedAt).toLocaleString() : '';
+          const tags = [];
+          if (a.sentiment) tags.push(`<span>sentiment: ${escapeHtml(a.sentiment)}</span>`);
+          if (a.topics && a.topics.length)
+            tags.push(`<span>topics: ${escapeHtml(a.topics.join(', '))}</span>`);
+          if (a.duplicate_of) tags.push(`<span>⧉ duplicate</span>`);
           div.innerHTML =
             `<a href="${url}" target="_blank" rel="noopener">${escapeHtml(title)}</a>` +
             `<div class="meta"><span>${escapeHtml(a.source_name || a.source_id || '')}</span>` +
             `<span>${published}</span>` +
-            `<span>score: ${a.score != null ? a.score.toFixed(3) : '—'}</span></div>` +
-            (a.description ? `<div class="desc">${escapeHtml(a.description)}</div>` : '');
+            `<span>score: ${a.score != null ? a.score.toFixed(3) : '—'}</span>` +
+            tags.join('') + `</div>` +
+            (a.summary
+              ? `<div class="desc">${escapeHtml(a.summary)}</div>`
+              : (a.description ? `<div class="desc">${escapeHtml(a.description)}</div>` : ''));
           results.appendChild(div);
         }
       } catch (e) {
@@ -251,18 +314,61 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || res.statusText);
-        status.textContent = `Summarized ${data.count} article(s)` +
-          (data.truncated ? ' (capped)' : '') + '.';
+        status.textContent = `Summarized ${data.count} stor${data.count === 1 ? 'y' : 'ies'} ` +
+          `from ${data.article_count} article(s)` + (data.truncated ? ' (capped)' : '') + '.';
         digestEl.textContent = data.digest;
         digestEl.style.display = 'block';
         if (data.sources && data.sources.length) {
           const links = data.sources.map(s =>
             `[${s.n}] <a href="${s.url || '#'}" target="_blank" rel="noopener">` +
-            `${escapeHtml(s.title || '(untitled)')}</a>`
+            `${escapeHtml(s.title || '(untitled)')}</a>` +
+            (s.cluster_size > 1 ? ` <span class="meta">+${s.cluster_size - 1} related</span>` : '')
           ).join('<br>');
-          sourcesEl.innerHTML = '<strong>Sources</strong><br>' + links;
+          sourcesEl.innerHTML = '<strong>Stories</strong><br>' + links;
         }
-        notify(`Daily briefing ready — ${data.count} article(s) summarized.`);
+        notify(`Daily briefing ready — ${data.count} stories from ${data.article_count} articles.`);
+      } catch (e) {
+        status.textContent = 'Error: ' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function clusters() {
+      const btn = document.getElementById('clusterBtn');
+      const status = document.getElementById('clusterStatus');
+      const out = document.getElementById('clusterResults');
+      const days = document.getElementById('clusterDays').value || 1;
+      out.innerHTML = '';
+      btn.disabled = true;
+      status.textContent = 'Clustering…';
+      try {
+        const res = await fetch('/clusters?days=' + Number(days));
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        status.textContent = `${data.story_count} stor` +
+          `${data.story_count === 1 ? 'y' : 'ies'} from ${data.article_count} article(s).`;
+        for (const c of data.clusters) {
+          const rep = c.representative;
+          const div = document.createElement('div');
+          div.className = 'article';
+          let html =
+            `<a href="${rep.url || '#'}" target="_blank" rel="noopener">` +
+            `${escapeHtml(rep.title)}</a>` +
+            `<div class="meta"><span>${escapeHtml(rep.source_name || '')}</span>` +
+            `<span>${c.size} report${c.size === 1 ? '' : 's'}</span>` +
+            (rep.sentiment ? `<span>sentiment: ${escapeHtml(rep.sentiment)}</span>` : '') +
+            `</div>`;
+          if (c.size > 1) {
+            const others = c.members.slice(1).map(m =>
+              `<a href="${m.url || '#'}" target="_blank" rel="noopener">` +
+              `${escapeHtml(m.title)}</a> <span class="meta">${escapeHtml(m.source_name || '')}</span>`
+            ).join('<br>');
+            html += `<div class="desc">${others}</div>`;
+          }
+          div.innerHTML = html;
+          out.appendChild(div);
+        }
       } catch (e) {
         status.textContent = 'Error: ' + e.message;
       } finally {
